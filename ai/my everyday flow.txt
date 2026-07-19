@@ -1,0 +1,31 @@
+1. The Startup Prompt (Mandatory for Session 1)
+When an agent starts a new session, it does not have memory of previous chat history. To ensure it adheres to your project scope and picks up exactly where the last model left off:
+
+
+Example Startup Prompt:
+
+Read the files:
+- ai/AGENTS.md
+- ai/PROJECT_CONTEXT.md
+- ai/HANDOFF.md
+- ai/DECISIONS.md
+- ai/TASK_TRACKER.md
+Summarize:
+1. Current architecture
+2. Current progress
+3. Remaining tasks
+4. Recommended next step
+Do not modify any code yet.
+
+
+2. The Handoff Prompt (Mandatory at the End of a Session)
+Before you stop the session or take a break, always instruct the AI to update its files so the next session is ready:
+
+Example Handoff Prompt:
+
+We are finishing this session. Please update the following files under the ai/ directory:
+- ai/HANDOFF.md (Set next steps and status)
+- ai/SESSION_LOG.md (Journal today's work)
+- ai/TASK_TRACKER.md (Update checklists)
+- ai/DECISIONS.md (Record any decisions made)
+- ai/prompt-logs/ (Save key prompts used today)

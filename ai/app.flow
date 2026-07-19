@@ -1,0 +1,111 @@
+# Single Job Execution Workflow (app.flow)
+
+This reference document details the end-to-end execution flow of a single job lead through the **Upwork SEO Bot** (Module 1) and its integration with the **Listing Website** (Module 2). This serves as the structural guide for the walk-through Loom video.
+
+---
+
+## 🗺️ High-Level Process Flow
+
+```mermaid
+graph TD
+    A[Electron UI: Start Campaign] --> B[spawns Python Scraper]
+    B --> C[Upwork GraphQL API Query]
+    C --> D[Save Raw Jobs to DB]
+    D --> E[Real-Time Poll & Deduplication Check]
+    E -- Duplicate Detected --> F[Skip Lead]
+    E -- Unique Lead --> G[ChatGPT Viability Check]
+    G -- Unviable --> H[Update Stats & Skip]
+    G -- Viable 'Yes' --> I[Consolidated prompt Generation]
+    I --> J[Single ChatGPT Browser Session]
+    J --> K[Extract 4 Fenced Code Blocks]
+    K --> L[Save to 4 Primary Tables in bitbash]
+    L --> M[Store in processed_jobs duplicates table]
+    M --> N[Next.js App Server: Cron Sync via dynamic .env interval]
+    N --> O[Save to listing_website DB via watermarks]
+    O --> P[Display Publicly on Next.js UI]
+```
+
+---
+
+## 🛠️ Step-by-Step Execution Lifecycle
+
+### Step 1: Campaign Configuration and Startup (Electron UI)
+1. The user logs into the Electron application and configures an Upwork campaign.
+2. The user inputs keywords/search queries and assigns a ChatGPT Account (whose session cookies are saved as a JSON string inside the `gpt_accounts` table).
+3. The user clicks **Start Campaign**, shifting status to `Running` inside the `upwork_campaigns` table.
+
+### Step 2: Search Scraping & Database Staging (Python bot)
+1. The Electron app launches a polling loop (running every 30 seconds).
+2. For each poll, it triggers the Python scraper (`upwork_scraper.py`) passing the search query.
+3. The Python bot executes an authenticated HTTP request using the cloudscraper library querying Upwork's GraphQL endpoint (`visitorJobSearch`).
+4. The scraper returns the latest 10 jobs. The script (`db_saver.py`) stages these raw job leads directly in the database (upserting data, including skills list and timestamp, without violating duplicate constraints).
+
+### Step 3: Filtering & Deduplication (Electron Manager)
+For each staged job, the manager filters it to decide if it should run:
+1. **Time Window Check:** Filters out jobs older than 24 hours.
+2. **In-Memory Duplicate Check:** Skips jobs already scanned in the current running session loop (stored in the `seenJobIds` cache).
+3. **Database Levenshtein Check:** Queries the `processed_jobs` table using a Levenshtein distance check. If a past job has `title` and `description` similarity >= **85%**, it is labeled as a duplicate and immediately skipped.
+
+### Step 4: ChatGPT Viability Audit (Browser Automation)
+1. For unique leads, the Electron app opens a headless Puppeteer browser, loads ChatGPT cookies, and navigates to `https://chatgpt.com/`.
+2. It inputs the SaaS viability prompt using clipboard-free DOM text injection (`insertText`) and native keypress triggers.
+3. **If Unviable:** The browser closes, stats are updated (`nonViable++`), and the lead is skipped. It is **not** written to the database leads table.
+4. **If Viable ('Yes'):** The browser closes, and:
+   * A new record is inserted into the `jobs_selected` table (generating a UUID, storing campaign_id, job_title, description, budget, viability, platform, tool, niche, and default `is_read = FALSE`).
+
+### Step 5: Consolidated Prompt & Single Session Generation
+1. Once a lead is confirmed viable, the manager runs the **Consolidated Prompt Workflow**.
+2. It combines three prompts into a single payload:
+   * Product description blueprint prompt
+   * SEO blog writing prompt
+   * Service landing page pricing prompt
+3. Puppeteer logs into ChatGPT again and inserts the merged prompt directly via DOM `insertText` injection to avoid OS clipboard conflicts. By requesting everything in a single request, the system:
+   * Saves 1–2 minutes of browser launch/login overhead per run.
+   * Maintains contextual coherence across all outputs.
+   * Prevents browser timeouts and Cloudflare challenges.
+4. ChatGPT returns exactly **four fenced code blocks** in a single text output:
+   * Block 1: ````pgsql```` (Metadata block containing repo name and descriptions)
+   * Block 2: ````markdown```` (Product specifications page content)
+   * Block 3: ````markdown```` (SEO blog post content)
+   * Block 4: ````markdown```` (Services package pricing page content)
+
+### Step 6: Multi-Table Database Storage (Primary DB)
+1. The parser (`parseGPTResponse()`) splits the output into the 4 components.
+2. The values are saved across the database tables in `bitbash`:
+   * The product content is saved to the `product` table (referencing `jobs_selected.id` via foreign key).
+   * The blog content is saved to the `blog` table (referencing `jobs_selected.id`).
+   * The services content is saved to the `services` table (referencing `jobs_selected.id`).
+3. Once successfully saved, the job's hash parameters are logged to `processed_jobs` to lock in deduplication.
+
+### Step 7: Watermark Sync & Listing Website Display
+1. The Next.js listing website server runs its background cron job (registered in `instrumentation.js` and executing a 5-second tick loop that dynamically reloads to match `process.env.SYNC_INTERVAL_MS` updates).
+2. The cron queries `sync_watermarks` to read the timestamp of the last synced record.
+3. It fetches new rows from `jobs_selected`, `product`, `blog`, and `services` in `bitbash` (Module 1 DB) that are newer than the watermark, and copies them to the `listing_website` database (Module 2 DB).
+4. The cron logs the transaction count to `sync_audit_log` and updates the watermark table.
+5. The public pages (`/`, `/jobs`, `/products`, `/blogs`, `/services`) read from the synced database, parse markdown via `markdown-it`, and render dynamic SEO titles and description headers.
+
+---
+
+## 🗄️ Database Table Inventory
+
+### 🟢 Active Tables
+| Table | Module | Purpose |
+| :--- | :--- | :--- |
+| `campaigns` / `upwork_campaigns` | Module 1 | Stores campaign metadata, status, keywords, and execution telemetry. |
+| `gpt_accounts` | Module 1 | Stores ChatGPT account usernames and serialized JSON cookies. |
+| `logs` | Module 1 | Captures real-time bot operations and scraping errors. |
+| `processed_jobs` | Module 1 | Index of processed leads used for Levenshtein 85% duplicate checks. |
+| `jobs_selected` | Shared | Selected viable job records containing budget, platform, tool, niche, and user read status (`is_read`). |
+| `product` | Shared | Detailed AI-generated product specifications matching selected leads. |
+| `blog` | Shared | AI-generated SEO blog posts related to target niches. |
+| `services` | Shared | AI-generated freelance pricing packages and deliverables. |
+| `sync_watermarks` | Module 2 | Tracks the `last_synced_at` timestamp per table. |
+| `sync_audit_log` | Module 2 | Stores sync records (run date, table name, synced count, errors). |
+
+### 🔴 Obsolete / Unused Tables (Safe to Ignore)
+* `stars_campaigns` — Legacy GitHub star bot campaign table (deleted during database cleanup).
+* `view_campaigns` — Legacy repository viewing automation campaign configuration.
+* `indexer_campaigns` — Legacy Google indexing checking campaign configuration.
+* `data_to_export` — Legacy MongoDB JSON dump staging table (replaced by direct PostgreSQL integration).
+* `github_accounts` / `account_groups` — Obsolete GitHub deployment config tables (fully removed).
+* `proxies` / `proxy_bulks` — Obsolete rotating proxy config tables (fully removed).

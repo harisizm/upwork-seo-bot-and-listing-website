@@ -1,0 +1,53 @@
+# Dependencies
+node_modules/
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+
+# Build output
+dist/
+out/
+build/
+*.tsbuildinfo
+
+# Electron state
+state.json
+
+# Environment
+.env
+.env.local
+.env.production
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Python
+__pycache__/
+*.pyc
+
+# Secrets & session cookies — never commit
+chatgpt-cookies-example.json
+mongodb-export/
+upwork-discord-bot/upwork_cookies.json
+upwork-discord-bot/cookies/*.json
+
+# Bot runtime data
+upwork-discord-bot/downloaded_files/
+
+# Large media (exceeds GitHub's 100 MB file limit)
+deliverables/*.mp4

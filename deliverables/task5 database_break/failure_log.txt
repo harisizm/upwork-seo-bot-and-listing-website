@@ -1,0 +1,25 @@
+# Database Corruption Test Failure Log
+
+1. Timestamp: 19/06/2026, 6:54:08 pm
+
+2. Exact Code Lines:
+   - **Where it was thrown:**
+     In `src/services/storage.js` at line 1404, inside `saveSelectedJob(jobData)`:
+     ```javascript
+     const { rows } = await this.pool.query(
+       `INSERT INTO jobs_selected (
+         campaign_id, job_title, job_description, budget, viability, niche, platform, tool
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       RETURNING *`,
+       ...
+     );
+     ```
+     This query executed against the PostgreSQL client library (`pg`), throwing the database exception because the `job_title` column had been dropped.
+
+   - **Where it was caught and logged:**
+     In `src/services/upworkCampaignManager.js` at lines 1188–1190:
+     ```javascript
+     } catch (dbErr) {
+       this.log(id, 'error', `⚠️ Failed to save job to jobs_selected: ${dbErr.message}`);
+     }
+     ```
